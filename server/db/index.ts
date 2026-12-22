@@ -8,6 +8,11 @@ const logger = consola.withTag('db')
 
 type DB = ReturnType<typeof drizzle>
 
+interface HyperdriveGlobal {
+  __env__?: { POSTGRES?: { connectionString: string } }
+  POSTGRES?: { connectionString: string }
+}
+
 let _db: DB | null = null
 
 const isCF = import.meta.preset === 'cloudflare-module' || import.meta.preset === 'cloudflare-pages'
@@ -20,7 +25,7 @@ const isCF = import.meta.preset === 'cloudflare-module' || import.meta.preset ==
 const transform = { undefined: null }
 
 function createCfDb(): DB {
-  const g = globalThis as { __env__?: { POSTGRES?: { connectionString: string } }, POSTGRES?: { connectionString: string } }
+  const g = globalThis as unknown as HyperdriveGlobal
   const binding = g.__env__?.POSTGRES || g.POSTGRES
   if (!binding) throw new Error('POSTGRES Hyperdrive binding not found')
   return drizzle(postgres(binding.connectionString, {

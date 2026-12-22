@@ -1,6 +1,6 @@
 import { watchRun } from './run-monitor'
 import { agentTiming } from './timing'
-import { resolveAgentMaxSteps } from './config'
+import { resolveAgentApiMode, resolveAgentMaxSteps, resolveAgentReasoningEffort } from './config'
 import { AgentDependencyTimeout } from './dependency-timeout'
 import { HandoffProtocolError, handoffTextGate } from './handoff-protocol'
 import { createRunActivity } from './run-activity'
@@ -8,12 +8,13 @@ import { startStreamHeartbeat } from './stream-heartbeat'
 import { z } from 'zod'
 import { uuidv7 } from 'uuidv7'
 import { toAISdkStream } from '@mastra/ai-sdk'
-import { createEventStream, type H3Event } from 'h3'
+import { createEventStream, getRequestURL, type H3Event } from 'h3'
 import { chatInput, contentSchema, type Part } from '#layers/feedlog/shared/agent/content'
 import { type Actor, agentRuntime, agentError } from '#layers/feedlog/server/lib/agent/runtime'
 import { handoff } from '../inbox/service'
+import { aiPauseCode } from '../../utils/ai-reply-check'
 import { requestSchedule } from '../inbox/platform'
-import { handling, handoffNotice } from '../../../shared/inbox/state'
+import { handling, handoffNotice, isSystemHandoffReason } from '../../../shared/inbox/state'
 import { publicItem, publicRun } from './runtime'
 import { imageExecutionError } from './errors'
 import { ChatImageError } from '../../../shared/agent/images'
@@ -114,24 +115,60 @@ export async function streamAgentReply(event: H3Event, actor: Actor, options: { 
       return usageWrite
     }
     let handoffUnavailable = false
+    let handoffCompleted = false
+    let pauseCode: string | null = null
     let prepared: Awaited<ReturnType<typeof prepareAgent>> | undefined
+    const announceStoppedRun = async () => {
+      const current = await readStoppedRun(runtime, id, actor.orgId, run.id)
+      if (!current) { await send('superseded', { runId: run.id }); return }
+      const noticePart = current.content?.parts.find(part => part.type === 'system_event' && ['handoff', 'takeover'].includes(part.kind))
+      const notice = noticePart?.type === 'system_event' ? noticePart : undefined
+      const reason = notice?.reason ?? 'ai_error'
+      // Customers are told only that the AI is unavailable, never why (e.g. the workspace's quota).
+      if (current && current.status !== 'ai_handling') {
+        await send(current.status === 'closed' ? 'closed' : 'handoff', { runId: run.id, noticeItemId: notice?.kind === 'handoff' ? current.notice_id ?? undefined : undefined, lastSeq: Number(current.last_seq), handling: handling(current.status), ...(isSystemHandoffReason(reason) ? { reason: 'ai_error' } : notice?.kind === 'handoff' ? { handoffNotice: handoffNotice(reason, notice.rule?.id), customerNotice: notice.customerNotice } : {}) })
+      }
+      if (current?.status === 'ai_handling') await send('handoff_unavailable', { runId: run.id })
+      await requestSchedule(event)
+    }
     try {
       await send('run', { runId: run.id, itemId: replyId, run: publicRun(run) })
       if (!aiConfigured) throw new Error('AI unavailable')
-      prepared = await prepareAgent(event, actor, id, run, item, signal, () => {}, unavailable => { handoffUnavailable = !!unavailable; controller.abort() }, recordUsage, preparedMessage, () => controller.abort())
+      pauseCode = await aiPauseCode({ orgId: actor.orgId, conversationId: id })
+      if (pauseCode) throw new Error(`AI paused: ${pauseCode}`)
+      prepared = await prepareAgent(event, actor, id, run, item, signal, () => {}, unavailable => {
+        if (unavailable) {
+          handoffUnavailable = true
+          controller.abort()
+          return
+        }
+        handoffCompleted = true
+        stopWatching()
+        void send('reset', { runId: run.id })
+      }, recordUsage, preparedMessage, () => controller.abort())
+      agentTiming('prepared', { runId: run.id, elapsedMs: Math.round(performance.now() - started) })
       let firstText = true
       let failed = false
       let executionError: unknown
       const modelController = new AbortController()
       const modelSignal = AbortSignal.any([signal, modelController.signal])
+      const reasoningEffort = resolveAgentReasoningEffort(process.env.AGENT_REASONING_EFFORT, process.env.OPENAI_TEXT_MODEL)
+      const apiMode = resolveAgentApiMode(process.env.OPENAI_API_MODE, process.env.OPENAI_TEXT_MODEL ?? '')
+      const openaiProviderOptions = {
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        // Keep /v1/responses stateless (store: false) so multi-step tool loops never
+        // emit server-side item_reference IDs that break across load-balanced relays.
+        ...(apiMode === 'responses' ? { store: false } : {}),
+      }
       const output = await prepared.agent.stream([prepared.input], {
         runId: run.id, memory: { thread: id, resource: prepared.resourceId, options: { lastMessages: prepared.historySize } },
-        maxSteps: resolveAgentMaxSteps(process.env.AGENT_MAX_STEPS), toolCallConcurrency: 1, abortSignal: modelSignal, onError: error => { failed = true; executionError = error }, onAbort: () => { failed = true },
-        onStepFinish: step => recordUsage(step.usage),
+        maxSteps: resolveAgentMaxSteps(process.env.AGENT_MAX_STEPS), stopWhen: () => handoffCompleted, toolCallConcurrency: 1, abortSignal: modelSignal, onError: error => { failed = true; executionError = error }, onAbort: () => { failed = true },
+        ...(Object.keys(openaiProviderOptions).length ? { providerOptions: { openai: openaiProviderOptions } } : {}),
+        onStepFinish: step => { agentTiming('model_step', { runId: run.id, elapsedMs: Math.round(performance.now() - started) }); return recordUsage(step.usage) },
       })
       const gate = handoffTextGate()
       const writeText = async (delta: string) => {
-        if (!delta) return
+        if (!delta || handoffCompleted) return
         if (firstText) { firstText = false; agentTiming('first_answer', { runId: run.id, elapsedMs: Math.round(performance.now() - started) }) }
         await answerProgress(delta)
         await send('text', { runId: run.id, itemId: replyId, delta })
@@ -148,26 +185,37 @@ export async function streamAgentReply(event: H3Event, actor: Actor, options: { 
         throw error
       })
       await writeText(gate.finish())
+      if (handoffCompleted) {
+        await runtime.memory.settled()
+        await usageWrite.catch(() => {})
+        agentTiming('run_handoff', { runId: run.id, elapsedMs: Math.round(performance.now() - started) })
+        await announceStoppedRun()
+        return
+      }
       if (failed || signal.aborted) throw executionError ?? new Error('Model execution did not complete')
+      const finalizeStarted = performance.now()
       await runtime.memory.settled()
+      agentTiming('memory_settled', { runId: run.id, elapsedMs: Math.round(performance.now() - finalizeStarted) })
       let text = reply.message.parts.filter(part => part.type === 'text').map(part => part.text).join('\n\n').trim()
       let parts = await prepared.resultParts()
+      const readSourceUrls = text ? await prepared.sourceUrls() : []
       const citedIds = [...new Set(parts.flatMap(part => part.type === 'article_reference'
         ? part.articles.map(article => article.article_id) : []))]
       if (text && citedIds.length) {
-        const { rows: candidates } = await runtime.pool.query<{ id: string; title: string; content: string }>(
-          'SELECT id,title,content FROM help_article WHERE id=ANY($1::uuid[]) AND org_id=$2 AND ai_enabled',
-          [citedIds, actor.orgId],
-        )
+        const candidates = await prepared.citationCandidates()
         const question = item.content.parts.filter((part: Part) => part.type === 'text').map((part: { text: string }) => part.text).join('\n')
+        const verificationStarted = performance.now()
         const verdict = await verifyHelpCitations(question, text, candidates, {
           timeoutMs: Math.max(1000, Math.min(12000, activity.deadline() - Date.now() - 1000)),
+          context: prepared.conversationContext,
         })
-        if (verdict.status === 'unavailable') console.warn('[agent] Citation verification unavailable', { runId: run.id })
+        agentTiming('citation_verify', { runId: run.id, elapsedMs: Math.round(performance.now() - verificationStarted), candidates: candidates.length, contentChars: candidates.reduce((sum, source) => sum + source.content.length, 0), status: verdict.status })
+        if (verdict.status === 'unavailable') console.warn('[agent] Citation verification unavailable', { runId: run.id, reason: verdict.reason, providerStatus: verdict.providerStatus })
         const verifiedIds = new Set(verdict.matches.map(match => match.id))
         parts = keepVerifiedHelpReferences(parts, verifiedIds)
-        text = removeUnverifiedAnswerLinks(text, candidates, verifiedIds)
+        text = removeUnverifiedAnswerLinks(text, candidates, verifiedIds, readSourceUrls)
       }
+      else if (readSourceUrls.length) text = removeUnverifiedAnswerLinks(text, [], new Set(), readSourceUrls)
       const content = contentSchema.parse({ parts: [...(text ? [{ type: 'text', text }] : []), ...parts] })
       const { lastSeq, takeover } = await completeRun(runtime, id, actor, run.id, replyId, content, usage)
       await requestSchedule(event)
@@ -195,7 +243,7 @@ export async function streamAgentReply(event: H3Event, actor: Actor, options: { 
           return
         }
         // A tool may have already handed off or closed the conversation.
-        if (aiConfigured && ['running', 'failed'].includes(activeRun?.status)) {
+        if (aiConfigured && !pauseCode && ['running', 'failed'].includes(activeRun?.status)) {
           const timedOut = activity.signal.aborted || activeRun.error === 'ai_timeout' || error instanceof AgentDependencyTimeout || (error instanceof Error && error.name === 'TimeoutError')
           const code = timedOut ? 'ai_timeout' : 'ai_error'
           if (await failAndTakeOver(code)) return
@@ -204,22 +252,13 @@ export async function streamAgentReply(event: H3Event, actor: Actor, options: { 
         }
         const feedbackResults = await prepared?.feedbackResults().catch(() => []) ?? []
         try {
-          await handoff(runtime, id, actor.orgId, run.id, 'ai_error', true, undefined, feedbackResults, getRequestURL(event).origin)
+          await handoff(runtime, id, actor.orgId, run.id, pauseCode ? 'ai_paused' : 'ai_error', true, undefined, feedbackResults, getRequestURL(event).origin, undefined, pauseCode ?? undefined)
         } catch {
           if (await failAndTakeOver('support_unavailable')) return
           await send('handoff_unavailable', { runId: run.id })
           return
         }
-        const current = await readStoppedRun(runtime, id, actor.orgId, run.id)
-        if (!current) { await send('superseded', { runId: run.id }); return }
-        const noticePart = current.content?.parts.find(part => part.type === 'system_event' && ['handoff', 'takeover'].includes(part.kind))
-        const notice = noticePart?.type === 'system_event' ? noticePart : undefined
-        const reason = notice?.reason ?? 'ai_error'
-        if (current && current.status !== 'ai_handling') {
-          await send(current.status === 'closed' ? 'closed' : 'handoff', { runId: run.id, noticeItemId: notice?.kind === 'handoff' ? current.notice_id ?? undefined : undefined, lastSeq: Number(current.last_seq), handling: handling(current.status), ...(reason === 'ai_error' ? { reason } : notice?.kind === 'handoff' ? { handoffNotice: handoffNotice(reason, notice.rule?.id), customerNotice: notice.customerNotice } : {}) })
-        }
-        if (current?.status === 'ai_handling') await send('handoff_unavailable', { runId: run.id })
-        await requestSchedule(event)
+        await announceStoppedRun()
         // A closed conversation may already have reopened. Never let the old run
         // announce a handoff or append a reply into that new round.
       } catch { await send('error', { runId: run.id, code: 'storage_unavailable', message: 'Connection interrupted. Please retry with the same message.' }) }

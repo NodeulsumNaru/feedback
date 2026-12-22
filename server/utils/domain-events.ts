@@ -27,6 +27,11 @@ export interface FeedLogDomainEventMap {
   'inbox.handoff': { conversationId: string; reason: import('../../shared/inbox/state').HandoffReason }
   'inbox.staff-replied': { conversationId: string; itemId: string }
   'inbox.closed': { conversationId: string; fromStatus: import('../../shared/inbox/state').InboxStatus }
+  'inbox.ai-rewritten': {
+    conversationId: string
+    action: import('../../shared/inbox/schemas').RewriteAction
+    unchanged: boolean
+  }
 
   'widget.message-received': {
     conversationId: string
@@ -53,6 +58,17 @@ export interface FeedLogDomainEventMap {
     source: 'portal' | 'widget' | 'mcp'
     messageId: string | null
   }
+  'multilingual.settings-updated': {
+    defaultLocale: string
+    supportedCount: number
+    supportedLocales: string
+  }
+  'help.searched': {
+    locale: string
+    resultCount: number
+    searchMode: 'hybrid' | 'lexical' | 'bilingual' | 'fallback'
+    localizedCount: number
+  }
 }
 
 export type DomainEventName = keyof FeedLogDomainEventMap
@@ -64,10 +80,13 @@ const DOMAIN_EVENT_NAMES = Object.keys({
   'inbox.handoff': null,
   'inbox.staff-replied': null,
   'inbox.closed': null,
+  'inbox.ai-rewritten': null,
   'widget.message-received': null,
   'widget.message-resolved': null,
   'widget.message-processing-failed': null,
   'feedback.created': null,
+  'multilingual.settings-updated': null,
+  'help.searched': null,
 } satisfies Record<DomainEventName, null>) as DomainEventName[]
 
 export interface DomainEventEnvelope<Name extends DomainEventName = DomainEventName> {

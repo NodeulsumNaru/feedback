@@ -1,19 +1,4 @@
-export const toolbarFormats: Record<string, string> = {
-  bold: 'bold', italic: 'italic', strikeThrough: 'strike', codeRow: 'code', title: 'heading', link: 'link',
-  quote: 'blockquote', unorderedList: 'bulletList', orderedList: 'orderedList', task: 'taskList', code: 'codeBlock',
-}
-export const toolbarLabels = {
-  en: { bold: 'bold', italic: 'italic', strikeThrough: 'strikethrough', title: 'heading', quote: 'blockquote', unorderedList: 'unordered list', orderedList: 'ordered list', task: 'task list', code: 'block-level code', codeRow: 'inline code', link: 'link', image: 'image', table: 'table', revoke: 'undo', next: 'redo', previewOnly: 'preview only', preview: 'preview', save: 'save', fullscreen: 'fullscreen', pageFullscreen: 'page fullscreen', upload: 'Upload Images', crop: 'Crop And Upload', url: 'Image link', address: 'Enter a link...', description: 'Description', addressLabel: 'URL', paragraph: 'Paragraph', editLink: 'Edit link', unlink: 'Remove link', openLink: 'Open link', linkActions: 'Link actions', ok: 'OK', cancel: 'Cancel', count: 'characters' },
-  zh: { bold: '加粗', italic: '斜体', strikeThrough: '删除线', title: '标题', quote: '引用', unorderedList: '无序列表', orderedList: '有序列表', task: '任务列表', code: '代码块', codeRow: '行内代码', link: '链接', image: '图片', table: '表格', revoke: '撤销', next: '重做', previewOnly: '预览', preview: '预览', save: '保存', fullscreen: '全屏', pageFullscreen: '页面全屏', upload: '上传图片', crop: '裁剪并上传', url: '图片链接', address: '请输入链接...', description: '描述', addressLabel: '地址', paragraph: '正文', editLink: '编辑链接', unlink: '取消链接', openLink: '打开链接', linkActions: '链接操作', ok: '确定', cancel: '取消', count: '字符' },
-  ko: { bold: '굵게', italic: '기울임', strikeThrough: '취소선', title: '제목', quote: '인용', unorderedList: '글머리 기호 목록', orderedList: '번호 목록', task: '할 일 목록', code: '코드 블록', codeRow: '인라인 코드', link: '링크', image: '이미지', table: '표', revoke: '실행 취소', next: '다시 실행', previewOnly: '미리보기만', preview: '미리보기', save: '저장', fullscreen: '전체 화면', pageFullscreen: '페이지 전체 화면', upload: '이미지 업로드', crop: '자르고 업로드', url: '이미지 링크', address: '링크를 입력하세요...', description: '설명', addressLabel: '주소', paragraph: '본문', editLink: '링크 편집', unlink: '링크 제거', openLink: '링크 열기', linkActions: '링크 작업', ok: '확인', cancel: '취소', count: '자' },
-}
-/** 에디터 language prop(zh-CN / ko-KR / en-US)을 i18n 로케일 코드로 변환 */
-export type EditorLocale = keyof typeof toolbarLabels
-export const editorLocale = (language?: string): EditorLocale =>
-  language === 'zh-CN' ? 'zh' : language === 'ko-KR' ? 'ko' : 'en'
-/** UI 문자열을 locale -> language prop으로 변환 */
-export const editorLanguage = (locale: string) =>
-  locale === 'zh' ? 'zh-CN' : locale === 'ko' ? 'ko-KR' : 'en-US'
+export { toolbarFormats, toolbarLabels, resolveEditorLocale, buildToolbarLabels } from '#layers/feedlog/shared/lib/markdown-editor-labels'
 export type UploadImage = string | { url: string, alt?: string, title?: string }
 export type UploadImgCallBack = (urls: UploadImage[]) => void
 export type SourceInsertion = { targetValue: string, select?: boolean, deviationStart?: number, deviationEnd?: number }
