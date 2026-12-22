@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { editorLocale } from '~/lib/markdown-editor-ui'
 import { renderMarkdown } from '~/lib/markdown-render'
+import { resolveEditorLocale } from '~/lib/markdown-editor-ui'
 import '~/assets/css/markdown-content.css'
 const props = withDefaults(defineProps<{
   modelValue?: string, editorId?: string, language?: string,
@@ -8,7 +8,12 @@ const props = withDefaults(defineProps<{
   mdHeadingId?: (heading: { text: string, level: number, index: number }) => string,
 }>(), { modelValue: '', editorId: undefined, language: undefined, sanitize: undefined, mdHeadingId: undefined })
 const { t } = useI18n()
-const label = (key: string) => t(`markdownEditor.${key}`, {}, props.language ? { locale: editorLocale(props.language) } : {})
+const explicitLocale = computed(() => resolveEditorLocale(props.language))
+const label = (key: string) => (
+  explicitLocale.value
+    ? t(`markdownEditor.${key}`, {}, { locale: explicitLocale.value })
+    : t(`markdownEditor.${key}`)
+)
 const html = computed(() => renderMarkdown(props.modelValue, props.mdHeadingId, props.sanitize, { collapse: label('collapseCode'), plainText: label('plainText'), copy: label('copyCode') }))
 const feedbackTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>()
 let disposed = false

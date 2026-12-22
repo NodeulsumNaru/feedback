@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { editorLocale } from '~/lib/markdown-editor-ui'
 import Cropper from 'cropperjs'
 import 'cropperjs/dist/cropper.css'
 import { Maximize2, Minimize2, Trash2, Upload, X } from 'lucide-vue-next'
 import { Dialog, DialogContent, DialogTitle, DialogFooter } from './ui/dialog'
 import { Button } from './ui/button'
-const props = defineProps<{ language: string }>()
+import { resolveEditorLocale } from '~/lib/markdown-editor-ui'
+const props = defineProps<{ language?: string }>()
 const emit = defineEmits<{ cancel: [], restoreFocus: [], apply: [file: File] }>()
+const { t } = useI18n()
+const explicitLocale = computed(() => resolveEditorLocale(props.language))
+const tr = (key: string) => (explicitLocale.value ? t(key, {}, { locale: explicitLocale.value }) : t(key))
 const input = ref<HTMLInputElement>()
 const image = ref<HTMLImageElement>()
 const preview = ref<HTMLElement>()
@@ -14,8 +17,6 @@ const source = ref('')
 const ready = ref(false), error = ref(false), exporting = ref(false)
 const fullscreen = ref(false)
 const offset = ref({ x: 0, y: 0 })
-const lang = computed(() => editorLocale(props.language))
-const tr = (zh: string, ko: string, en: string) => lang.value === 'zh' ? zh : lang.value === 'ko' ? ko : en
 let cropper: Cropper | undefined
 let file: File | undefined
 let disposed = false
@@ -66,19 +67,19 @@ onBeforeUnmount(() => { disposed = true; reset() })
   <Dialog :open="true" @update:open="value => { if (!value) emit('cancel') }">
     <DialogContent class="fdl-crop-dialog" :class="{ 'fdl-crop-fullscreen': fullscreen }" :style="fullscreen ? undefined : { marginLeft: `${offset.x}px`, marginTop: `${offset.y}px` }" :show-close-button="false" :aria-describedby="undefined" @open-auto-focus="focusChoose" @close-auto-focus="event => { event.preventDefault(); emit('restoreFocus') }">
       <header class="fdl-crop-header" @pointerdown="startDrag" @pointermove="moveDrag" @pointerup="drag = undefined" @pointercancel="drag = undefined">
-        <DialogTitle>{{ tr('裁剪并上传', '자르고 업로드', 'Crop And Upload') }}</DialogTitle>
-        <div><Button type="button" variant="ghost" size="icon-sm" :aria-label="fullscreen ? tr('还原', '원래 크기', 'Restore') : tr('放大', '확대', 'Expand')" @click="fullscreen = !fullscreen"><component :is="fullscreen ? Minimize2 : Maximize2" :size="16" /></Button><Button type="button" variant="ghost" size="icon-sm" :aria-label="tr('关闭', '닫기', 'Close')" @click="emit('cancel')"><X :size="18" /></Button></div>
+        <DialogTitle>{{ tr('markdownEditor.cropAndUpload') }}</DialogTitle>
+        <div><Button type="button" variant="ghost" size="icon-sm" :aria-label="fullscreen ? tr('markdownEditor.restore') : tr('markdownEditor.expand')" @click="fullscreen = !fullscreen"><component :is="fullscreen ? Minimize2 : Maximize2" :size="16" /></Button><Button type="button" variant="ghost" size="icon-sm" :aria-label="tr('markdownEditor.close')" @click="emit('cancel')"><X :size="18" /></Button></div>
       </header>
       <div class="fdl-crop-content">
         <div class="fdl-crop-workspace">
           <div class="fdl-crop-main">
-            <template v-if="source"><img ref="image" :src="source" alt="" @error="error = true"><Button type="button" variant="secondary" size="icon-sm" class="fdl-crop-remove" :aria-label="tr('删除图片', '이미지 삭제', 'Remove image')" @click="remove"><Trash2 :size="16" /></Button></template>
-            <button v-else class="fdl-crop-choose" type="button" :aria-label="tr('选择图片', '이미지 선택', 'Choose image')" @click="input?.click()"><Upload :size="40" aria-hidden="true" /></button>
+            <template v-if="source"><img ref="image" :src="source" alt="" @error="error = true"><Button type="button" variant="secondary" size="icon-sm" class="fdl-crop-remove" :aria-label="tr('markdownEditor.removeImage')" @click="remove"><Trash2 :size="16" /></Button></template>
+            <button v-else class="fdl-crop-choose" type="button" :aria-label="tr('markdownEditor.chooseImage')" @click="input?.click()"><Upload :size="40" aria-hidden="true" /></button>
           </div>
-          <div class="fdl-crop-preview-pane" :aria-label="tr('裁剪预览', '자르기 미리보기', 'Crop preview')"><div ref="preview" class="fdl-crop-preview" /></div>
+          <div class="fdl-crop-preview-pane" :aria-label="tr('markdownEditor.cropPreview')"><div ref="preview" class="fdl-crop-preview" /></div>
         </div>
-        <p v-if="error" role="alert">{{ tr('无法读取或裁剪图片', '이미지를 읽거나 자를 수 없습니다', 'Unable to read or crop image') }}</p>
-        <DialogFooter class="fdl-crop-footer"><Button type="button" variant="outline" @click="emit('cancel')">{{ tr('取消', '취소', 'Cancel') }}</Button><Button type="button" :disabled="!ready || exporting || error" @click="apply">{{ tr('上传', '업로드', 'Upload') }}</Button></DialogFooter>
+        <p v-if="error" role="alert">{{ tr('markdownEditor.cropError') }}</p>
+        <DialogFooter class="fdl-crop-footer"><Button type="button" variant="outline" @click="emit('cancel')">{{ tr('markdownEditor.cancel') }}</Button><Button type="button" :disabled="!ready || exporting || error" @click="apply">{{ tr('markdownEditor.upload') }}</Button></DialogFooter>
         <input ref="input" type="file" accept="image/*" hidden @change="select">
       </div>
     </DialogContent>
